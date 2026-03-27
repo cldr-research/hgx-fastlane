@@ -54,9 +54,16 @@ haproxy_tls_common_name: "{{ fqdn | default(inventory_hostname) }}"
 
 validate_from_controller: true
 
-vllm_startup_probe_retries: 24
-vllm_startup_probe_delay_seconds: 5
-vllm_startup_no_process_grace_seconds: 30
+# Startup probe: progress-based, not timeout-based.
+# The probe keeps waiting as long as HF downloads or GPU memory are growing.
+# It only declares fatal when progress stalls (stall_threshold consecutive
+# probes with no growth) after an initial grace period.
+# retries is a safety-net ceiling, not the primary control.
+vllm_startup_probe_retries: 1440
+vllm_startup_probe_delay_seconds: 10
+vllm_startup_stall_threshold: 30
+vllm_startup_stall_grace_seconds: 300
+vllm_startup_no_process_grace_seconds: 120
 vllm_startup_fatal_patterns:
   - RuntimeError: Engine core initialization failed
   - restart rate limit exceeded

@@ -469,8 +469,8 @@
         fi
         printf '%s\n' "${hf_bytes}" "${total_gpu_mem}" "${stall_count}" > "${state_file}"
 
-        # 30 stall probes with no HF download or GPU memory growth = stuck
-        if [ "${stall_count}" -ge 30 ] && [ "${up_age}" -ge 300 ]; then
+        # No HF download or GPU memory growth for N probes = stuck
+        if [ "${stall_count}" -ge {{ vllm_startup_stall_threshold }} ] && [ "${up_age}" -ge {{ vllm_startup_stall_grace_seconds }} ]; then
           echo "STATUS=fatal reason=stalled_no_progress stall_probes=${stall_count} gpu_procs=${gpu_procs} total_gpu_MiB=${total_gpu_mem} hf=${hf_size} age=${up_age}s"
           echo "--- GPU state ---"
           nvidia-smi --query-gpu=index,memory.used,memory.total --format=csv,noheader 2>/dev/null || true

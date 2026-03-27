@@ -7,7 +7,3 @@ vllm_nccl_debug: TRACE
 vllm_nccl_nvls_disable: "1"
 vllm_nccl_cumem_enable: "0"
 vllm_extra_args: "--quantization fp8"
-# GLM-4.7 MoE: HF download + FP8 quantization can take 30+ min
-vllm_startup_probe_retries: 480
-vllm_startup_probe_delay_seconds: 10
-vllm_startup_no_process_grace_seconds: 120
