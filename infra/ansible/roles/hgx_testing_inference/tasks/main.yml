@@ -288,7 +288,7 @@
   become_user: "{{ testing_project_owner }}"
   changed_when: false
 
-- name: Clear stale devenv runtime and process-compose state
+- name: Clear stale devenv runtime, cache, and process-compose state
   ansible.builtin.shell: |
     set -euo pipefail
     uid="$(id -u)"
@@ -300,6 +300,14 @@
 
     # Remove old runtime dirs so next `devenv up` starts from a clean runtime state.
     rm -rf /run/user/${uid}/devenv-* || true
+
+    # Clear devenv Nix evaluation cache so devenv.nix changes are picked up.
+    # Without this, `devenv up` reuses the cached shell profile and ignores
+    # template updates.
+    rm -rf .devenv .devenv.flake.nix devenv.lock .pre-commit-config.yaml || true
+
+    # Remove stale venv so it is recreated with the new devenv environment.
+    rm -rf .venv || true
   args:
     executable: /bin/bash
     chdir: "{{ testing_project_path }}"
