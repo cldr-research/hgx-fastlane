@@ -441,14 +441,21 @@
           exit 0
         fi
 
-        # Live progress: GPU memory shows model loading, last log shows phase
+        # Live progress: GPU memory, HF download size, last log line
         gpu_mem="$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | paste -sd'/' || echo 'n/a')"
+        hf_cache="${HOME}/.cache/huggingface/hub/models--$(echo '{{ vllm_model }}' | sed 's|/|--|g')"
+        hf_size="$(du -sh "${hf_cache}" 2>/dev/null | cut -f1 || echo 'n/a')"
         last_log=""
         if [ -f "${out_log}" ]; then
           last_log="$(tail -n 5 "${out_log}" 2>/dev/null | grep -v '^$' | tail -n1 | cut -c1-120)"
         fi
         [ -z "${last_log}" ] && last_log="$(tail -n 3 "${up_log}" 2>/dev/null | grep -v '^$' | tail -n1 | cut -c1-120 || true)"
-        echo "STATUS=waiting http=${http_code} procs=${vllm_proc_count} defunct=${defunct_count} gpu_mem_MiB=[${gpu_mem}] age=${up_age}s"
+
+        # Write to a tailable progress log so operators can: tail -f .vllm-probe.log
+        probe_line="$(date '+%H:%M:%S') http=${http_code} procs=${vllm_proc_count} defunct=${defunct_count} gpu_MiB=[${gpu_mem}] hf=${hf_size} age=${up_age}s | ${last_log}"
+        echo "${probe_line}" >> "{{ testing_project_path }}/.vllm-probe.log"
+
+        echo "STATUS=waiting http=${http_code} procs=${vllm_proc_count} defunct=${defunct_count} gpu_mem_MiB=[${gpu_mem}] hf_download=${hf_size} age=${up_age}s"
         echo "  last: ${last_log}"
       args:
         executable: /bin/bash
