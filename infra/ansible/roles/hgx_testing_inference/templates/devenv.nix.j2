@@ -81,6 +81,10 @@
     export VLLM_WORKER_MULTIPROC_METHOD='{{ vllm_worker_multiproc_method | default("spawn") }}'
     uv pip install --upgrade pip
     uv pip install '{{ vllm_package_spec }}'
+    # Upgrade NCCL independently — vLLM 0.6.6.post1 bundles nvidia-nccl-cu12
+    # 2.21.x which has known issues with driver 570+.  NCCL >=2.24 has fixes
+    # for H100 NVSwitch topologies on newer drivers.
+    uv pip install 'nvidia-nccl-cu12>=2.24'
 
     # CUDA + NCCL pre-flight: verify single-GPU CUDA access, then test
     # multi-GPU NCCL communication with a real all_reduce before handing

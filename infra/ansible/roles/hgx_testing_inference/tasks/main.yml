@@ -364,10 +364,12 @@
 
         if [ -f "${out_log}" ] && grep -Eqi "${error_regex}" "${out_log}"; then
           echo "STATUS=fatal reason=stdout_error_signature"
+          echo "--- vllm.stdout.log head (preflight) ---"
+          head -n 60 "${out_log}" || true
           echo "--- vllm.stdout.log tail ---"
-          tail -n 120 "${out_log}" || true
+          tail -n 60 "${out_log}" || true
           echo "--- vllm.stderr.log tail ---"
-          tail -n 80 "${err_log}" 2>/dev/null || true
+          tail -n 40 "${err_log}" 2>/dev/null || true
           echo "--- NCCL debug logs ---"
           for f in /tmp/nccl-debug.*.log; do
             if [ -f "$f" ]; then
