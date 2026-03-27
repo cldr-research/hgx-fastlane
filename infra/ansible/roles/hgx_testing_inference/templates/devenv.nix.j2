@@ -48,16 +48,24 @@
 
     . .venv/bin/activate
 
-    # Purge ALL Nix linker state.  Nix may mark LD_LIBRARY_PATH readonly
-    # or reinject it via shell hooks, so we force-assign to empty first,
-    # then rebuild from ONLY the pip-installed NVIDIA packages.
-    # The system linker finds driver libs (libcuda.so.1, libnvidia-ml.so.1)
-    # via ldconfig; we must NOT have Nix's gcc/glibc libs on the path or
-    # NCCL will crash with a glibc ABI mismatch.
+    # Purge Nix linker injection, then rebuild LD_LIBRARY_PATH with:
+    #   1. System lib dirs — CUDA driver libs (libcuda.so.1, libnvidia-ml.so.1)
+    #      live here; Nix's ld-linux does NOT use system ldconfig.
+    #   2. Pip-installed NVIDIA package libs (cuda_runtime, nccl, cublas, etc.)
+    # We must NOT include Nix's gcc/glibc libs or NCCL crashes with ABI mismatch.
     export LD_LIBRARY_PATH=""
     export LD_PRELOAD=""
     export NIX_LD=""
     export NIX_LD_LIBRARY_PATH=""
+
+    # Start with system library dirs for NVIDIA driver libs.
+    for d in /usr/lib64 /usr/local/cuda/lib64 /usr/lib/x86_64-linux-gnu; do
+      if [ -d "''${d}" ]; then
+        LD_LIBRARY_PATH="''${LD_LIBRARY_PATH:+''${LD_LIBRARY_PATH}:}''${d}"
+      fi
+    done
+
+    # Add pip-installed NVIDIA package lib dirs.
     pyver="$(python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
     nvidia_site=".venv/lib/python''${pyver}/site-packages/nvidia"
     echo "DIAG nvidia_site=''${nvidia_site} exists=$(test -d ''${nvidia_site} && echo yes || echo no)"
@@ -80,7 +88,7 @@
     export LD_LIBRARY_PATH
     echo "DIAG LD_LIBRARY_PATH=''${LD_LIBRARY_PATH}"
     echo "DIAG python=$(which python) version=$(python --version 2>&1)"
-    echo "DIAG linker=$(python -c 'import sys; print(sys.executable)' 2>&1)"
+    echo "DIAG ldd_python=$(ldd $(which python) 2>&1 | head -3)"
     export VLLM_TARGET_DEVICE='{{ vllm_device | default("cuda") }}'
     export VLLM_USE_V1='{{ vllm_use_v1 | default("1") }}'
     export CUDA_VISIBLE_DEVICES='{{ vllm_cuda_visible_devices | default("0,1,2,3,4,5,6,7") }}'
