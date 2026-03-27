@@ -4,8 +4,6 @@
   packages = with pkgs; [
     git
     curl
-    gcc
-    stdenv.cc.cc.lib
   ];
 
   languages.python = {
@@ -50,13 +48,20 @@
 
     . .venv/bin/activate
 
-    # Use system Python's dynamic linker for NVIDIA library resolution.
-    # The system linker finds driver libs (libcuda.so.1, libnvidia-ml.so.1,
-    # libnvidia-ptxjitcompiler.so.1, etc.) via ldconfig automatically.
-    # We only need LD_LIBRARY_PATH for pip-installed NVIDIA packages.
-    unset NIX_LD NIX_LD_LIBRARY_PATH LD_LIBRARY_PATH LD_PRELOAD || true
+    # Purge ALL Nix linker state.  Nix may mark LD_LIBRARY_PATH readonly
+    # or reinject it via shell hooks, so we force-assign to empty first,
+    # then rebuild from ONLY the pip-installed NVIDIA packages.
+    # The system linker finds driver libs (libcuda.so.1, libnvidia-ml.so.1)
+    # via ldconfig; we must NOT have Nix's gcc/glibc libs on the path or
+    # NCCL will crash with a glibc ABI mismatch.
+    export LD_LIBRARY_PATH=""
+    export LD_PRELOAD=""
+    export NIX_LD=""
+    export NIX_LD_LIBRARY_PATH=""
     pyver="$(python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
     nvidia_site=".venv/lib/python''${pyver}/site-packages/nvidia"
+    echo "DIAG nvidia_site=''${nvidia_site} exists=$(test -d ''${nvidia_site} && echo yes || echo no)"
+    ls -d ''${nvidia_site}/*/lib 2>/dev/null || echo "DIAG no nvidia lib dirs found"
     for d in \
       "''${nvidia_site}/cuda_runtime/lib" \
       "''${nvidia_site}/cublas/lib" \
@@ -73,18 +78,19 @@
       fi
     done
     export LD_LIBRARY_PATH
-    echo "vllm runtime LD_LIBRARY_PATH=''${LD_LIBRARY_PATH}"
+    echo "DIAG LD_LIBRARY_PATH=''${LD_LIBRARY_PATH}"
+    echo "DIAG python=$(which python) version=$(python --version 2>&1)"
+    echo "DIAG linker=$(python -c 'import sys; print(sys.executable)' 2>&1)"
     export VLLM_TARGET_DEVICE='{{ vllm_device | default("cuda") }}'
     export VLLM_USE_V1='{{ vllm_use_v1 | default("1") }}'
     export CUDA_VISIBLE_DEVICES='{{ vllm_cuda_visible_devices | default("0,1,2,3,4,5,6,7") }}'
     export VLLM_LOGGING_LEVEL='{{ vllm_logging_level | default("DEBUG") }}'
     export VLLM_WORKER_MULTIPROC_METHOD='{{ vllm_worker_multiproc_method | default("spawn") }}'
-    uv pip install --upgrade pip
-    uv pip install '{{ vllm_package_spec }}'
-    # Upgrade NCCL independently — vLLM 0.6.6.post1 bundles nvidia-nccl-cu12
-    # 2.21.x which has known issues with driver 570+.  NCCL >=2.24 has fixes
-    # for H100 NVSwitch topologies on newer drivers.
-    uv pip install 'nvidia-nccl-cu12>=2.24'
+    # Redirect pip output to stderr so PREFLIGHT diagnostics stay in the
+    # head of stdout where the Ansible probe can capture them.
+    uv pip install --upgrade pip >&2
+    uv pip install '{{ vllm_package_spec }}' >&2
+    echo "DIAG vllm_version=$(python -c 'import vllm; print(vllm.__version__)' 2>/dev/null || echo unknown)"
 
     # CUDA + NCCL pre-flight: verify single-GPU CUDA access, then test
     # multi-GPU NCCL communication with a real all_reduce before handing
