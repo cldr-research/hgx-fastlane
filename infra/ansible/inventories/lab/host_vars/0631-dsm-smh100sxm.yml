@@ -3,6 +3,8 @@ bootstrap_enabled: true
 expected_gpu_count: 8
 expected_gpu_model_pattern: H100
 testing_inference_enabled: true
-vllm_nccl_debug: INFO
+vllm_nccl_debug: TRACE
+vllm_nccl_nvls_disable: "1"
+vllm_nccl_cumem_enable: "0"
 vllm_package_spec: "vllm==0.6.6.post1"
 vllm_force_reinstall: true

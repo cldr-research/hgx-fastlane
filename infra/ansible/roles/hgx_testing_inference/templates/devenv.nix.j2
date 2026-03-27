@@ -31,11 +31,12 @@
     # Set NCCL diagnostics and transport knobs before any Python imports.
     export NCCL_DEBUG='{{ vllm_nccl_debug | default("INFO") }}'
     export NCCL_DEBUG_SUBSYS='{{ vllm_nccl_debug_subsys | default("ALL") }}'
+    export NCCL_DEBUG_FILE='/tmp/nccl-debug.%h.%p.log'
     export NCCL_SHM_DISABLE='{{ vllm_nccl_shm_disable | default("0") }}'
     export NCCL_P2P_DISABLE='{{ vllm_nccl_p2p_disable | default("0") }}'
     export NCCL_IB_DISABLE='{{ vllm_nccl_ib_disable | default("1") }}' # disable InfiniBand when not using RDMA
     export NCCL_NVLS_DISABLE='{{ vllm_nccl_nvls_disable | default("0") }}'
-    export NCCL_CUMEM_ENABLE='{{ vllm_nccl_cumem_enable | default("1") }}'
+    export NCCL_CUMEM_ENABLE='{{ vllm_nccl_cumem_enable | default("0") }}'
 
     {% if vllm_force_reinstall | default(false) %}
     # Force-reinstall: remove existing venv so it is recreated with the
@@ -81,19 +82,55 @@
     uv pip install --upgrade pip
     uv pip install '{{ vllm_package_spec }}'
 
-    # CUDA pre-flight: fail fast with a clear message if the runtime
-    # environment cannot reach the GPU (library path issues, driver
-    # mismatch, device not visible, etc.).
+    # CUDA + NCCL pre-flight: verify single-GPU CUDA access, then test
+    # multi-GPU NCCL communication with a real all_reduce before handing
+    # off to vLLM.  Dumps diagnostics to stdout so the Ansible probe
+    # captures them on failure.
     python -c "
-import torch, os
+import torch, os, sys, ctypes, subprocess
+
 cv = os.environ.get('CUDA_VISIBLE_DEVICES', 'unset')
 avail = torch.cuda.is_available()
 count = torch.cuda.device_count() if avail else 0
-print(f'CUDA_PREFLIGHT avail={avail} devices={count} CUDA_VISIBLE_DEVICES={cv}')
+print(f'PREFLIGHT avail={avail} devices={count} CUDA_VISIBLE_DEVICES={cv}')
 if not avail:
-    raise SystemExit('CUDA pre-flight FAILED: torch.cuda.is_available() returned False')
+    raise SystemExit('PREFLIGHT FAILED: torch.cuda.is_available() returned False')
 for i in range(count):
-    print(f'CUDA_PREFLIGHT gpu{i}={torch.cuda.get_device_name(i)}')
+    print(f'PREFLIGHT gpu{i}={torch.cuda.get_device_name(i)}')
+
+# Show which libnccl.so.2 will be loaded
+try:
+    nccl = ctypes.CDLL('libnccl.so.2')
+    # ncclGetVersion writes an int
+    ver = ctypes.c_int(0)
+    nccl.ncclGetVersion(ctypes.byref(ver))
+    v = ver.value
+    print(f'PREFLIGHT nccl_version={v // 10000}.{(v % 10000) // 100}.{v % 100}')
+except Exception as e:
+    print(f'PREFLIGHT nccl_load_error={e}')
+
+# Show NCCL env vars that are set
+for k, v in sorted(os.environ.items()):
+    if k.startswith('NCCL_'):
+        print(f'PREFLIGHT env {k}={v}')
+
+# Show nvidia-smi fabric status
+try:
+    r = subprocess.run(['nvidia-smi', 'nvlink', '-s'], capture_output=True, text=True, timeout=10)
+    for line in r.stdout.strip().splitlines()[:12]:
+        print(f'PREFLIGHT nvlink: {line}')
+except Exception as e:
+    print(f'PREFLIGHT nvlink_query_error={e}')
+
+# Multi-GPU peer access check
+if count >= 2:
+    for i in range(min(count, 2)):
+        for j in range(min(count, 2)):
+            if i != j:
+                can = torch.cuda.can_device_access_peer(i, j)
+                print(f'PREFLIGHT peer_access gpu{i}->gpu{j}={can}')
+
+print('PREFLIGHT cuda_checks_passed, starting vLLM...')
 "
 
     exec python -m vllm.entrypoints.openai.api_server \

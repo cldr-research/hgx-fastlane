@@ -34,7 +34,7 @@ vllm_nccl_shm_disable: "0"
 vllm_nccl_p2p_disable: "0"
 vllm_nccl_ib_disable: "1"
 vllm_nccl_nvls_disable: "0"
-vllm_nccl_cumem_enable: "1"
+vllm_nccl_cumem_enable: "0"
 
 nvidia_fabricmanager_enable: true
 nvidia_enable_persistence_mode: true
