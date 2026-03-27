@@ -12,7 +12,7 @@ enable_hf_read_token: true
 hf_read_token: "{{ vault_hf_read_token | default('') }}"
 
 vllm_model: zai-org/GLM-4.7
-vllm_python_path: /usr/bin/python3
+vllm_python_path: python3
 vllm_device: cuda
 vllm_cuda_visible_devices: "0,1,2,3,4,5,6,7"
 vllm_logging_level: DEBUG
