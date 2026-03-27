@@ -1,0 +1,23 @@
+global
+  log /dev/log local0
+  log /dev/log local1 notice
+  daemon
+
+defaults
+  log global
+  mode http
+  option httplog
+  timeout connect 10s
+  timeout client 300s
+  timeout server 300s
+
+frontend https_in
+  bind *:{{ haproxy_bind_port }} ssl crt {{ haproxy_cert_path }}
+  http-request set-header X-Forwarded-Proto https
+  acl openai_path path_beg /v1
+  http-request deny if !openai_path
+  default_backend vllm_api
+
+backend vllm_api
+  option httpchk GET /v1/models
+  server vllm {{ haproxy_backend_host }}:{{ haproxy_backend_port }} check

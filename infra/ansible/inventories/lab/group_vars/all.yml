@@ -1,0 +1,24 @@
+---
+ansible_python_interpreter: /usr/bin/python3
+ansible_become: true
+
+nix_install_script_url: https://nixos.org/nix/install
+nix_profile_path: /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+devenv_profile_ref: nixpkgs#devenv
+
+nvidia_driver_version: 570.148.08
+nvidia_driver_runfile_name: "NVIDIA-Linux-x86_64-{{ nvidia_driver_version }}.run"
+nvidia_driver_runfile_url: "https://us.download.nvidia.com/tesla/{{ nvidia_driver_version }}/{{ nvidia_driver_runfile_name }}"
+nvidia_driver_installer_path: "/tmp/{{ nvidia_driver_runfile_name }}"
+
+expected_gpu_count: 8
+expected_gpu_model_pattern: H100
+reboot_after_driver_install: true
+nix_require_selinux_permissive: true
+
+testing_inference_enabled: false
+testing_project_path: /home/bootstrap/local/src/testing
+vllm_model: zai-org/GLM-4.7
+vllm_tensor_parallel_size: 8
+haproxy_bind_port: 443
+validate_from_controller: true

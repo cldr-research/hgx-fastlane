@@ -1,0 +1,16 @@
+---
+bootstrap_enabled: false
+
+nix_install_script_url: https://nixos.org/nix/install
+nix_profile_path: /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+devenv_profile_ref: nixpkgs#devenv
+
+nvidia_driver_version: 570.148.08
+nvidia_driver_runfile_name: "NVIDIA-Linux-x86_64-{{ nvidia_driver_version }}.run"
+nvidia_driver_runfile_url: "https://us.download.nvidia.com/tesla/{{ nvidia_driver_version }}/{{ nvidia_driver_runfile_name }}"
+nvidia_driver_installer_path: "/tmp/{{ nvidia_driver_runfile_name }}"
+
+expected_gpu_count: 8
+expected_gpu_model_pattern: H100
+reboot_after_driver_install: true
+nix_require_selinux_permissive: true

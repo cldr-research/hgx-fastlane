@@ -1,0 +1,73 @@
+---
+testing_inference_enabled: false
+
+testing_project_path: /home/bootstrap/local/src/testing
+testing_project_owner: bootstrap
+testing_project_group: bootstrap
+
+devenv_bin_path: /nix/var/nix/profiles/default/bin/devenv
+nix_profile_path: /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+
+enable_hf_read_token: true
+hf_read_token: "{{ vault_hf_read_token | default('') }}"
+
+vllm_model: zai-org/GLM-4.7
+vllm_device: cuda
+vllm_cuda_visible_devices: "0,1,2,3,4,5,6,7"
+vllm_logging_level: DEBUG
+vllm_cuda_ld_preload: "/lib64/libnvidia-ml.so.1:/lib64/libcuda.so.1"
+vllm_worker_multiproc_method: spawn
+vllm_tensor_parallel_size: 8
+vllm_use_v1: "1"
+vllm_extra_args: ""
+vllm_host: 127.0.0.1
+vllm_port: 8000
+vllm_dtype: bfloat16
+vllm_max_model_len: 4096
+vllm_gpu_memory_utilization: 0.90
+vllm_trust_remote_code: true
+vllm_package_spec: "vllm>=0.6.0"
+vllm_force_reinstall: false
+vllm_nccl_debug: INFO
+vllm_nccl_debug_subsys: ALL
+vllm_nccl_shm_disable: "0"
+vllm_nccl_p2p_disable: "0"
+vllm_nccl_ib_disable: "1"
+vllm_nccl_nvls_disable: "0"
+vllm_nccl_cumem_enable: "1"
+
+nvidia_fabricmanager_enable: true
+nvidia_enable_persistence_mode: true
+nvidia_manage_cuda_repo: true
+nvidia_cuda_repo_url: https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/cuda-rhel9.repo
+nvidia_fabricmanager_package_candidates:
+  - nvidia-fabric-manager-570
+  - nvidia-fabricmanager-570
+
+haproxy_bind_port: 443
+haproxy_backend_host: 127.0.0.1
+haproxy_backend_port: "{{ vllm_port }}"
+haproxy_cert_dir: /etc/haproxy/certs
+haproxy_cert_basename: hgx-testing.pem
+haproxy_cert_path: "{{ haproxy_cert_dir }}/{{ haproxy_cert_basename }}"
+haproxy_tls_common_name: "{{ fqdn | default(inventory_hostname) }}"
+
+validate_from_controller: true
+
+vllm_startup_probe_retries: 24
+vllm_startup_probe_delay_seconds: 5
+vllm_startup_no_process_grace_seconds: 30
+vllm_startup_fatal_patterns:
+  - RuntimeError: Engine core initialization failed
+  - restart rate limit exceeded
+  - reached max restart count
+  - max restart count reached
+vllm_startup_error_patterns:
+  - 'Traceback \(most recent call last\):'
+  - 'RuntimeError:'
+  - 'ValueError:'
+  - 'AssertionError:'
+  - 'NCCL.*(WARN|ERROR)'
+  - 'CUDA error'
+  - 'engine process failed'
+  - 'worker.*died'

@@ -1,0 +1,92 @@
+{ pkgs, ... }:
+
+{
+  packages = with pkgs; [
+    git
+    curl
+    gcc
+    stdenv.cc.cc.lib
+  ];
+
+  languages.python = {
+    enable = true;
+    package = pkgs.python312;
+    uv.enable = true;
+  };
+
+  processes.vllm.exec = ''
+    set -euo pipefail
+    cd {{ testing_project_path }}
+
+    if [ -f .env ]; then
+      set -a
+      . ./.env
+      set +a
+    fi
+
+    if [ -n "''${HF_READ_TOKEN:-}" ]; then
+      export HUGGING_FACE_HUB_TOKEN="$HF_READ_TOKEN"
+    fi
+
+    # Set NCCL diagnostics and transport knobs before any Python imports.
+    export NCCL_DEBUG='{{ vllm_nccl_debug | default("INFO") }}'
+    export NCCL_DEBUG_SUBSYS='{{ vllm_nccl_debug_subsys | default("ALL") }}'
+    export NCCL_SHM_DISABLE='{{ vllm_nccl_shm_disable | default("0") }}'
+    export NCCL_P2P_DISABLE='{{ vllm_nccl_p2p_disable | default("0") }}'
+    export NCCL_IB_DISABLE='{{ vllm_nccl_ib_disable | default("1") }}' # disable InfiniBand when not using RDMA
+    export NCCL_NVLS_DISABLE='{{ vllm_nccl_nvls_disable | default("0") }}'
+    export NCCL_CUMEM_ENABLE='{{ vllm_nccl_cumem_enable | default("1") }}'
+
+    if [ ! -d .venv ]; then
+      uv venv --python "$(command -v python)" .venv
+    fi
+
+    . .venv/bin/activate
+    # Keep runtime libs fully Nix-based to avoid glibc mismatches with Nix Python.
+    unset NIX_LD NIX_LD_LIBRARY_PATH || true
+    libstdcpp_dir="$(dirname "$(readlink -f "$(gcc -print-file-name=libstdc++.so.6)")")"
+    unset LD_LIBRARY_PATH || true
+    export LD_LIBRARY_PATH="''${libstdcpp_dir}"
+    pyver="$(python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+    nvidia_site=".venv/lib/python''${pyver}/site-packages/nvidia"
+    for d in \
+      "''${nvidia_site}/cuda_runtime/lib" \
+      "''${nvidia_site}/cublas/lib" \
+      "''${nvidia_site}/cusparse/lib" \
+      "''${nvidia_site}/cufft/lib" \
+      "''${nvidia_site}/curand/lib" \
+      "''${nvidia_site}/cusolver/lib" \
+      "''${nvidia_site}/nccl/lib" \
+      "''${nvidia_site}/cudnn/lib" \
+      "''${nvidia_site}/nvjitlink/lib"
+    do
+      if [ -d "''${d}" ]; then
+        LD_LIBRARY_PATH="''${LD_LIBRARY_PATH}:''${d}"
+      fi
+    done
+    export LD_LIBRARY_PATH
+    export LD_PRELOAD="{{ vllm_cuda_ld_preload | default('/lib64/libnvidia-ml.so.1:/lib64/libcuda.so.1') }}''${LD_PRELOAD:+:$LD_PRELOAD}"
+    echo "vllm runtime LD_LIBRARY_PATH=''${LD_LIBRARY_PATH}"
+    export VLLM_TARGET_DEVICE='{{ vllm_device | default("cuda") }}'
+    export VLLM_USE_V1='{{ vllm_use_v1 | default("1") }}'
+    export CUDA_VISIBLE_DEVICES='{{ vllm_cuda_visible_devices | default("0,1,2,3,4,5,6,7") }}'
+    export VLLM_LOGGING_LEVEL='{{ vllm_logging_level | default("DEBUG") }}'
+    export VLLM_WORKER_MULTIPROC_METHOD='{{ vllm_worker_multiproc_method | default("spawn") }}'
+    uv pip install --upgrade pip
+    {% if vllm_force_reinstall | default(false) %}
+    uv pip uninstall -y vllm || true
+    {% endif %}
+    uv pip install '{{ vllm_package_spec }}'
+
+    exec python -m vllm.entrypoints.openai.api_server \
+      --model '{{ vllm_model }}' \
+      --host '{{ vllm_host }}' \
+      --port {{ vllm_port }} \
+      --tensor-parallel-size {{ vllm_tensor_parallel_size }} \
+      --dtype '{{ vllm_dtype }}' \
+      --max-model-len {{ vllm_max_model_len }} \
+      --gpu-memory-utilization {{ vllm_gpu_memory_utilization }}{% if (vllm_extra_args | default('') | trim | length) > 0 %} \
+      {{ vllm_extra_args | trim }}{% endif %}{% if vllm_trust_remote_code %} \
+      --trust-remote-code{% endif %}
+  '';
+}

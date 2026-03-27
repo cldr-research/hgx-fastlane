@@ -1,0 +1,7 @@
+---
+# Copy this file to vault.yml and encrypt it with ansible-vault.
+# Example:
+#   cp inventories/lab/group_vars/vault.yml.example inventories/lab/group_vars/vault.yml
+#   ansible-vault encrypt inventories/lab/group_vars/vault.yml --vault-password-file .vault_pass.txt
+
+vault_hf_read_token: "REPLACE_ME"

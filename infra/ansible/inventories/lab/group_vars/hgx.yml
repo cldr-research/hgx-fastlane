@@ -1,0 +1,3 @@
+---
+bootstrap_target_group: hgx
+ansible_user: bootstrap

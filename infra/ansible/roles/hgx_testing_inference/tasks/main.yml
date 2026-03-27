@@ -1,0 +1,552 @@
+---
+- name: Ensure inference prerequisites are present (Debian)
+  ansible.builtin.apt:
+    name:
+      - git
+      - curl
+      - openssl
+      - haproxy
+    update_cache: true
+    state: present
+  when: ansible_os_family == "Debian"
+
+- name: Ensure inference prerequisites are present (RedHat)
+  ansible.builtin.dnf:
+    name:
+      - git
+      - curl
+      - openssl
+      - haproxy
+    state: present
+  when: ansible_os_family == "RedHat"
+
+- name: Gather service facts
+  ansible.builtin.service_facts:
+  when: ansible_os_family == "RedHat"
+
+- name: Ensure nvidia-persistenced service is enabled and started
+  ansible.builtin.systemd:
+    name: nvidia-persistenced
+    enabled: true
+    state: started
+  when:
+    - ansible_os_family == "RedHat"
+    - "'nvidia-persistenced.service' in ansible_facts.services"
+
+- name: Check if NVIDIA Fabric Manager binary exists
+  ansible.builtin.stat:
+    path: /usr/bin/nv-fabricmanager
+  register: nvidia_fabricmanager_bin
+  when:
+    - ansible_os_family == "RedHat"
+    - nvidia_fabricmanager_enable | bool
+
+- name: Ensure NVIDIA CUDA repository is configured (RedHat)
+  ansible.builtin.get_url:
+    url: "{{ nvidia_cuda_repo_url }}"
+    dest: /etc/yum.repos.d/cuda-rhel9.repo
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - ansible_os_family == "RedHat"
+    - nvidia_fabricmanager_enable | bool
+    - nvidia_manage_cuda_repo | bool
+
+- name: Refresh DNF metadata
+  ansible.builtin.command: dnf makecache
+  changed_when: false
+  when:
+    - ansible_os_family == "RedHat"
+    - nvidia_fabricmanager_enable | bool
+    - nvidia_manage_cuda_repo | bool
+
+- name: Detect NVIDIA driver version
+  ansible.builtin.shell: |
+    set -euo pipefail
+    nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n 1
+  args:
+    executable: /bin/bash
+  register: nvidia_driver_version
+  changed_when: false
+  when:
+    - ansible_os_family == "RedHat"
+    - nvidia_fabricmanager_enable | bool
+
+- name: Align NVIDIA driver module stream with installed driver major version
+  ansible.builtin.shell: |
+    set -euo pipefail
+    driver_ver="{{ nvidia_driver_version.stdout | trim }}"
+    driver_major="${driver_ver%%.*}"
+    if dnf -q module list nvidia-driver >/dev/null 2>&1; then
+      dnf -y module reset nvidia-driver || true
+      dnf -y module enable "nvidia-driver:${driver_major}"
+      echo "enabled-stream-${driver_major}"
+    else
+      echo "no-nvidia-driver-module"
+    fi
+  args:
+    executable: /bin/bash
+  register: nvidia_driver_module_stream
+  changed_when: "'enabled-stream-' in nvidia_driver_module_stream.stdout"
+  when:
+    - ansible_os_family == "RedHat"
+    - nvidia_fabricmanager_enable | bool
+
+- name: Install NVIDIA Fabric Manager package (RedHat)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    driver_ver="{{ nvidia_driver_version.stdout | trim }}"
+    driver_major="${driver_ver%%.*}"
+    installed_ver="$(rpm -q --qf '%{VERSION}' nvidia-fabricmanager 2>/dev/null || rpm -q --qf '%{VERSION}' nvidia-fabric-manager 2>/dev/null || true)"
+
+    if [ -n "$installed_ver" ]; then
+      installed_major="${installed_ver%%.*}"
+      if [ "$installed_major" = "$driver_major" ]; then
+        echo "already-matching"
+        exit 0
+      fi
+      dnf -y remove nvidia-fabricmanager nvidia-fabric-manager || true
+      echo "removed-mismatched"
+    fi
+
+    installed=0
+    for pkg in \
+      "nvidia-fabric-manager-${driver_ver}" \
+      "nvidia-fabricmanager-${driver_ver}" \
+      "nvidia-fabric-manager-${driver_major}" \
+      "nvidia-fabricmanager-${driver_major}" \
+      {{ nvidia_fabricmanager_package_candidates | join(' ') }}
+    do
+      if dnf -y install "$pkg"; then
+        installed=1
+        break
+      fi
+    done
+    if [ "$installed" -ne 1 ]; then
+      echo "Could not install any NVIDIA Fabric Manager package candidate"
+      exit 1
+    fi
+  args:
+    executable: /bin/bash
+  register: nvidia_fabricmanager_install
+  changed_when: "'already-matching' not in nvidia_fabricmanager_install.stdout"
+  when:
+    - ansible_os_family == "RedHat"
+    - nvidia_fabricmanager_enable | bool
+
+- name: Refresh service facts after Fabric Manager installation
+  ansible.builtin.service_facts:
+  when:
+    - ansible_os_family == "RedHat"
+    - nvidia_fabricmanager_enable | bool
+
+- name: Detect NVIDIA Fabric Manager systemd unit
+  ansible.builtin.shell: |
+    set -euo pipefail
+    systemctl list-unit-files 'nvidia-fabricmanager*' --no-legend | awk 'NR==1 {print $1}'
+  args:
+    executable: /bin/bash
+  register: nvidia_fabricmanager_unit
+  changed_when: false
+  failed_when: false
+  when:
+    - ansible_os_family == "RedHat"
+    - nvidia_fabricmanager_enable | bool
+
+- name: Ensure NVIDIA Fabric Manager service is enabled and started
+  ansible.builtin.systemd:
+    name: "{{ nvidia_fabricmanager_unit.stdout | trim }}"
+    enabled: true
+    state: started
+  when:
+    - ansible_os_family == "RedHat"
+    - nvidia_fabricmanager_enable | bool
+    - (nvidia_fabricmanager_unit.stdout | trim | length) > 0
+
+- name: Fail when NVIDIA Fabric Manager unit is not found
+  ansible.builtin.fail:
+    msg: >-
+      NVIDIA Fabric Manager service unit not found. Ensure NVIDIA repository is enabled
+      and one of these packages is available: {{ nvidia_fabricmanager_package_candidates | join(', ') }}
+  when:
+    - ansible_os_family == "RedHat"
+    - nvidia_fabricmanager_enable | bool
+    - (nvidia_fabricmanager_unit.stdout | trim | length) == 0
+
+- name: Enable NVIDIA persistence mode
+  ansible.builtin.shell: |
+    set -euo pipefail
+    mode="$(nvidia-smi --query-gpu=persistence_mode --format=csv,noheader,nounits | tr -d '\r' | sort -u)"
+    if [ "$mode" != "Enabled" ]; then
+      nvidia-smi -pm 1
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  register: nvidia_persistence_mode
+  changed_when: "'changed' in nvidia_persistence_mode.stdout"
+  when:
+    - ansible_os_family == "RedHat"
+    - nvidia_enable_persistence_mode | bool
+
+- name: Check devenv binary exists
+  ansible.builtin.stat:
+    path: "{{ devenv_bin_path }}"
+  register: devenv_binary
+
+- name: Fail if devenv is missing
+  ansible.builtin.assert:
+    that:
+      - devenv_binary.stat.exists
+    fail_msg: "devenv binary not found at {{ devenv_bin_path }}"
+
+- name: Ensure project directory exists
+  ansible.builtin.file:
+    path: "{{ testing_project_path }}"
+    state: directory
+    owner: "{{ testing_project_owner }}"
+    group: "{{ testing_project_group }}"
+    mode: "0755"
+
+- name: Check if git repository already exists
+  ansible.builtin.stat:
+    path: "{{ testing_project_path }}/.git"
+  register: git_repo
+
+- name: Initialize git repository
+  ansible.builtin.command: git init
+  args:
+    chdir: "{{ testing_project_path }}"
+  become: true
+  become_user: "{{ testing_project_owner }}"
+  when: not git_repo.stat.exists
+
+- name: Check if devenv.nix exists
+  ansible.builtin.stat:
+    path: "{{ testing_project_path }}/devenv.nix"
+  register: devenv_nix
+
+- name: Initialize devenv project
+  ansible.builtin.shell: |
+    set -euo pipefail
+    . {{ nix_profile_path }}
+    {{ devenv_bin_path }} init
+  args:
+    executable: /bin/bash
+    chdir: "{{ testing_project_path }}"
+  become: true
+  become_user: "{{ testing_project_owner }}"
+  when: not devenv_nix.stat.exists
+
+- name: Deploy devenv.nix for vLLM service
+  ansible.builtin.template:
+    src: devenv.nix.j2
+    dest: "{{ testing_project_path }}/devenv.nix"
+    owner: "{{ testing_project_owner }}"
+    group: "{{ testing_project_group }}"
+    mode: "0644"
+
+- name: Check if .env exists in testing project
+  ansible.builtin.stat:
+    path: "{{ testing_project_path }}/.env"
+  register: project_env
+
+- name: Ensure .env file exists
+  ansible.builtin.file:
+    path: "{{ testing_project_path }}/.env"
+    state: touch
+    owner: "{{ testing_project_owner }}"
+    group: "{{ testing_project_group }}"
+    mode: "0600"
+  when: not project_env.stat.exists
+
+- name: Ensure HF_READ_TOKEN is present in project .env from vault
+  ansible.builtin.lineinfile:
+    path: "{{ testing_project_path }}/.env"
+    regexp: '^HF_READ_TOKEN='
+    line: "HF_READ_TOKEN={{ hf_read_token }}"
+    owner: "{{ testing_project_owner }}"
+    group: "{{ testing_project_group }}"
+    mode: "0600"
+  when:
+    - enable_hf_read_token | bool
+    - (hf_read_token | default('')) | length > 0
+  no_log: true
+
+- name: Stop existing devenv up process for project
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if [ -f .devenv-up.pid ]; then
+      kill "$(cat .devenv-up.pid)" || true
+      rm -f .devenv-up.pid
+    fi
+  args:
+    executable: /bin/bash
+    chdir: "{{ testing_project_path }}"
+  become: true
+  become_user: "{{ testing_project_owner }}"
+  changed_when: false
+
+- name: Clear stale devenv runtime and process-compose state
+  ansible.builtin.shell: |
+    set -euo pipefail
+    uid="$(id -u)"
+
+    # Kill stale vLLM python workers without matching this shell process.
+    while read -r pid; do
+      kill "$pid" || true
+    done < <(ps -eo pid,comm,args | awk '$2 == "python" && $0 ~ /vllm.entrypoints.openai.api_server/ {print $1}')
+
+    # Remove old runtime dirs so next `devenv up` starts from a clean runtime state.
+    rm -rf /run/user/${uid}/devenv-* || true
+  args:
+    executable: /bin/bash
+    chdir: "{{ testing_project_path }}"
+  become: true
+  become_user: "{{ testing_project_owner }}"
+  changed_when: true
+
+- name: Start devenv up in background
+  ansible.builtin.shell: |
+    set -euo pipefail
+    . {{ nix_profile_path }}
+    nohup env -u BASH_FUNC_which%% -u which_declare {{ devenv_bin_path }} up > .devenv-up.log 2>&1 &
+    echo $! > .devenv-up.pid
+  args:
+    executable: /bin/bash
+    chdir: "{{ testing_project_path }}"
+  become: true
+  become_user: "{{ testing_project_owner }}"
+
+- name: Probe and enforce vLLM startup success
+  block:
+    - name: Probe vLLM startup state (endpoint + logs)
+      ansible.builtin.shell: |
+        set -euo pipefail
+
+        uid="$(id -u {{ testing_project_owner }})"
+        runtime_dir="$(ls -1dt /run/user/${uid}/devenv-* 2>/dev/null | head -n1 || true)"
+        out_log="${runtime_dir}/processes/logs/vllm.stdout.log"
+        err_log="${runtime_dir}/processes/logs/vllm.stderr.log"
+        up_log="{{ testing_project_path }}/.devenv-up.log"
+        fatal_regex='{{ vllm_startup_fatal_patterns | map("regex_escape") | join("|") }}'
+        error_regex='{{ vllm_startup_error_patterns | join("|") }}'
+
+        http_code="$(curl -sS -o /tmp/vllm_models.out -w '%{http_code}' "http://127.0.0.1:{{ vllm_port }}/v1/models" || true)"
+        if [ "${http_code}" = "200" ]; then
+          echo "STATUS=ready http_code=${http_code}"
+          exit 0
+        fi
+
+        if [ -f "${out_log}" ] && grep -Eqi "${fatal_regex}" "${out_log}"; then
+          echo "STATUS=fatal reason=stdout_fatal_pattern"
+          echo "--- vllm.stdout.log tail ---"
+          tail -n 80 "${out_log}" || true
+          echo "--- vllm.stderr.log tail ---"
+          tail -n 80 "${err_log}" || true
+          exit 0
+        fi
+
+        if [ -f "${err_log}" ] && grep -Eqi "${fatal_regex}" "${err_log}"; then
+          echo "STATUS=fatal reason=stderr_fatal_pattern"
+          echo "--- vllm.stderr.log tail ---"
+          tail -n 80 "${err_log}" || true
+          exit 0
+        fi
+
+        if [ -f "${up_log}" ] && grep -Eqi "${fatal_regex}" "${up_log}"; then
+          echo "STATUS=fatal reason=devenv_up_fatal_pattern"
+          echo "--- .devenv-up.log tail ---"
+          tail -n 120 "${up_log}" || true
+          exit 0
+        fi
+
+        if [ -f "${out_log}" ] && grep -Eqi "${error_regex}" "${out_log}"; then
+          echo "STATUS=fatal reason=stdout_error_signature"
+          echo "--- vllm.stdout.log tail ---"
+          tail -n 120 "${out_log}" || true
+          exit 0
+        fi
+
+        if [ -f "${err_log}" ] && grep -Eqi "${error_regex}" "${err_log}"; then
+          echo "STATUS=fatal reason=stderr_error_signature"
+          echo "--- vllm.stderr.log tail ---"
+          tail -n 120 "${err_log}" || true
+          exit 0
+        fi
+
+        if [ -f "${up_log}" ] && grep -Eqi "${error_regex}" "${up_log}"; then
+          echo "STATUS=fatal reason=devenv_up_error_signature"
+          echo "--- .devenv-up.log tail ---"
+          tail -n 120 "${up_log}" || true
+          exit 0
+        fi
+
+        vllm_proc_count="$(pgrep -af 'vllm.entrypoints.openai.api_server' | wc -l | tr -d '[:space:]')"
+        up_age="0"
+        if [ -f "{{ testing_project_path }}/.devenv-up.pid" ]; then
+          up_pid="$(cat "{{ testing_project_path }}/.devenv-up.pid" 2>/dev/null || true)"
+          if [ -n "${up_pid}" ] && ps -p "${up_pid}" -o pid= >/dev/null 2>&1; then
+            up_age="$(ps -p "${up_pid}" -o etimes= | tr -d '[:space:]' || echo 0)"
+          fi
+        fi
+
+        if [ "${http_code}" != "200" ] && [ "${vllm_proc_count}" = "0" ] && [ "${up_age}" -ge {{ vllm_startup_no_process_grace_seconds }} ]; then
+          echo "STATUS=fatal reason=vllm_process_absent_after_grace up_age=${up_age}s"
+          if [ -f "${up_log}" ]; then
+            echo "--- .devenv-up.log tail ---"
+            tail -n 120 "${up_log}" || true
+          fi
+          exit 0
+        fi
+
+        echo "STATUS=waiting http_code=${http_code} runtime_dir=${runtime_dir:-none} vllm_proc_count=${vllm_proc_count} up_age=${up_age}s"
+      args:
+        executable: /bin/bash
+      register: vllm_startup_probe
+      retries: "{{ vllm_startup_probe_retries }}"
+      delay: "{{ vllm_startup_probe_delay_seconds }}"
+      until: "'STATUS=ready' in vllm_startup_probe.stdout or 'STATUS=fatal' in vllm_startup_probe.stdout"
+      failed_when: false
+
+    - name: Fail immediately when vLLM engine core init error is detected
+      ansible.builtin.fail:
+        msg: |
+          vLLM startup reported a fatal error while waiting for readiness:
+          {{ vllm_startup_probe.stdout }}
+      when: "'STATUS=fatal' in vllm_startup_probe.stdout"
+
+    - name: Fail when vLLM did not become ready within startup probe budget
+      ansible.builtin.fail:
+        msg: |
+          vLLM did not become ready before startup probe timeout.
+          retries={{ vllm_startup_probe_retries }} delay={{ vllm_startup_probe_delay_seconds }}s
+          Last probe output:
+          {{ vllm_startup_probe.stdout }}
+      when:
+        - "'STATUS=ready' not in vllm_startup_probe.stdout"
+        - "'STATUS=fatal' not in vllm_startup_probe.stdout"
+
+  rescue:
+    - name: Stop failed devenv up process and remove pid file
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ -f .devenv-up.pid ]; then
+          pid="$(cat .devenv-up.pid 2>/dev/null || true)"
+          if [ -n "${pid}" ]; then
+            kill "${pid}" || true
+          fi
+          rm -f .devenv-up.pid
+        fi
+      args:
+        executable: /bin/bash
+        chdir: "{{ testing_project_path }}"
+      become: true
+      become_user: "{{ testing_project_owner }}"
+      changed_when: true
+
+    - name: Kill lingering vLLM python workers after startup failure
+      ansible.builtin.shell: |
+        set -euo pipefail
+        while read -r pid; do
+          kill "${pid}" || true
+        done < <(ps -eo pid,comm,args | awk '$2 == "python" && $0 ~ /vllm.entrypoints.openai.api_server/ {print $1}')
+      args:
+        executable: /bin/bash
+      become: true
+      become_user: "{{ testing_project_owner }}"
+      changed_when: true
+
+    - name: Re-raise startup failure after cleanup
+      ansible.builtin.fail:
+        msg: "vLLM startup failed and cleanup was executed: {{ ansible_failed_result.msg | default('startup probe block failed') }}"
+
+- name: Ensure haproxy cert directory exists
+  ansible.builtin.file:
+    path: "{{ haproxy_cert_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Check if haproxy TLS cert already exists
+  ansible.builtin.stat:
+    path: "{{ haproxy_cert_path }}"
+  register: haproxy_cert
+
+- name: Generate self-signed TLS cert for haproxy
+  ansible.builtin.shell: |
+    set -euo pipefail
+    tmp_dir=$(mktemp -d)
+    openssl req -x509 -nodes -newkey rsa:4096 \
+      -keyout "$tmp_dir/key.pem" \
+      -out "$tmp_dir/cert.pem" \
+      -days 365 \
+      -subj "/CN={{ haproxy_tls_common_name }}"
+    cat "$tmp_dir/key.pem" "$tmp_dir/cert.pem" > "{{ haproxy_cert_path }}"
+    rm -rf "$tmp_dir"
+    chmod 0600 "{{ haproxy_cert_path }}"
+  args:
+    executable: /bin/bash
+  when: not haproxy_cert.stat.exists
+
+- name: Configure haproxy
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Ensure haproxy is enabled and restarted
+  ansible.builtin.systemd:
+    name: haproxy
+    enabled: true
+    state: restarted
+
+- name: Check firewalld status
+  ansible.builtin.command: systemctl is-active firewalld
+  register: firewalld_state
+  changed_when: false
+  failed_when: false
+
+- name: Open HTTPS port in firewalld
+  ansible.builtin.command: firewall-cmd --add-service=https --permanent
+  when: firewalld_state.rc == 0
+
+- name: Reload firewalld
+  ansible.builtin.command: firewall-cmd --reload
+  when: firewalld_state.rc == 0
+
+- name: Validate haproxy OpenAI endpoint on host
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ haproxy_bind_port }}/v1/models"
+    method: GET
+    status_code: 200
+    validate_certs: false
+
+- name: Validate OpenAI endpoint from controller
+  ansible.builtin.uri:
+    url: "https://{{ haproxy_tls_common_name }}:{{ haproxy_bind_port }}/v1/models"
+    method: GET
+    status_code: 200
+    validate_certs: false
+  delegate_to: localhost
+  run_once: true
+  when: validate_from_controller | bool
+
+- name: Smoke test OpenAI chat completions through haproxy
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ haproxy_bind_port }}/v1/chat/completions"
+    method: POST
+    validate_certs: false
+    body_format: json
+    status_code: 200
+    body:
+      model: "{{ vllm_model }}"
+      messages:
+        - role: user
+          content: "Reply with exactly the word: healthy"
+      max_tokens: 8
+      temperature: 0

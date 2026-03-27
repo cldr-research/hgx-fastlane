@@ -1,0 +1,21 @@
+---
+- name: Bootstrap HGX hosts with Nix, devenv, and NVIDIA drivers
+  hosts: hgx
+  gather_facts: true
+  serial: 1
+
+  pre_tasks:
+    - name: Skip hosts not explicitly enabled for bootstrap
+      ansible.builtin.meta: end_host
+      when: not (bootstrap_enabled | default(false) | bool)
+
+    - name: Assert OS family is supported
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family in ["Debian", "RedHat"]
+        fail_msg: >-
+          This playbook currently supports Debian and RedHat-family hosts.
+          Found: {{ ansible_distribution }} {{ ansible_distribution_version }}
+
+  roles:
+    - role: hgx_bootstrap

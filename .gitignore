@@ -1,0 +1,16 @@
+# Devenv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+
+# direnv
+.direnv
+.env
+
+# pre-commit
+.pre-commit-config.yaml
+
+# ansible secrets helper
+infra/ansible/.vault_pass.txt
+infra/ansible/inventories/lab/group_vars/vault.yml
+infra/ansible/inventories/lab/group_vars/all/vault.yml

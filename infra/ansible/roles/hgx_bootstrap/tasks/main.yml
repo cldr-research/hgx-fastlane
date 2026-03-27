@@ -1,0 +1,173 @@
+---
+- name: Ensure base packages for bootstrap and driver build are present (Debian)
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gcc
+      - make
+      - pciutils
+      - linux-headers-{{ ansible_kernel }}
+    update_cache: true
+    state: present
+  when: ansible_os_family == "Debian"
+
+- name: Ensure base packages for bootstrap and driver build are present (RedHat)
+  ansible.builtin.dnf:
+    name:
+      - ca-certificates
+      - curl
+      - gcc
+      - make
+      - pciutils
+    state: present
+  when: ansible_os_family == "RedHat"
+
+- name: Ensure running-kernel development packages are present (RedHat)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    dnf -y install "kernel-devel-$(uname -r)" "kernel-headers-$(uname -r)"
+  args:
+    executable: /bin/bash
+  when: ansible_os_family == "RedHat"
+
+- name: Check running-kernel source tree link (RedHat)
+  ansible.builtin.stat:
+    path: "/lib/modules/{{ ansible_kernel }}/build"
+  register: kernel_build_tree
+  when: ansible_os_family == "RedHat"
+
+- name: Assert running-kernel source tree exists (RedHat)
+  ansible.builtin.assert:
+    that:
+      - kernel_build_tree.stat.exists
+    fail_msg: "Missing running-kernel source tree at /lib/modules/{{ ansible_kernel }}/build"
+  when: ansible_os_family == "RedHat"
+
+- name: Check if nix is installed
+  ansible.builtin.command: nix --version
+  register: nix_version_check
+  changed_when: false
+  failed_when: false
+
+- name: Check SELinux mode (RedHat)
+  ansible.builtin.command: getenforce
+  register: selinux_mode
+  changed_when: false
+  failed_when: false
+  when: ansible_os_family == "RedHat"
+
+- name: Set SELinux to permissive for Nix install (RedHat)
+  ansible.builtin.command: setenforce 0
+  when:
+    - ansible_os_family == "RedHat"
+    - nix_require_selinux_permissive | bool
+    - selinux_mode.stdout is defined
+    - selinux_mode.stdout | lower == "enforcing"
+
+- name: Persist SELinux permissive mode for Nix compatibility (RedHat)
+  ansible.builtin.lineinfile:
+    path: /etc/selinux/config
+    regexp: '^SELINUX='
+    line: SELINUX=permissive
+    backup: true
+  when:
+    - ansible_os_family == "RedHat"
+    - nix_require_selinux_permissive | bool
+
+- name: Install nix (daemon mode)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    sh <(curl -L {{ nix_install_script_url }}) --daemon
+  args:
+    executable: /bin/bash
+    creates: /nix/var/nix/daemon-socket/socket
+  when: nix_version_check.rc != 0
+
+- name: Verify nix profile script exists
+  ansible.builtin.stat:
+    path: "{{ nix_profile_path }}"
+  register: nix_profile_stat
+
+- name: Fail when nix profile script is missing
+  ansible.builtin.assert:
+    that:
+      - nix_profile_stat.stat.exists
+    fail_msg: "Expected nix profile script was not found at {{ nix_profile_path }}"
+
+- name: Check if devenv is already installed in profile
+  ansible.builtin.shell: |
+    set -euo pipefail
+    . {{ nix_profile_path }}
+    nix --extra-experimental-features 'nix-command flakes' profile list | grep -q devenv
+  args:
+    executable: /bin/bash
+  become: false
+  register: devenv_profile_check
+  changed_when: false
+  failed_when: false
+
+- name: Install devenv profile package
+  ansible.builtin.shell: |
+    set -euo pipefail
+    . {{ nix_profile_path }}
+    nix --extra-experimental-features 'nix-command flakes' profile add {{ devenv_profile_ref }}
+  args:
+    executable: /bin/bash
+  become: false
+  when: devenv_profile_check.rc != 0
+
+- name: Check currently loaded NVIDIA driver version
+  ansible.builtin.shell: |
+    set -euo pipefail
+    nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n1
+  args:
+    executable: /bin/bash
+  register: nvidia_driver_check
+  changed_when: false
+  failed_when: false
+
+- name: Download NVIDIA driver installer runfile
+  ansible.builtin.get_url:
+    url: "{{ nvidia_driver_runfile_url }}"
+    dest: "{{ nvidia_driver_installer_path }}"
+    mode: "0755"
+  when: nvidia_driver_check.rc != 0 or (nvidia_driver_check.stdout | trim) != nvidia_driver_version
+
+- name: Install NVIDIA driver from runfile
+  ansible.builtin.command: >-
+    {{ nvidia_driver_installer_path }}
+    --silent
+    --disable-nouveau
+    --no-cc-version-check
+    --install-libglvnd
+  register: nvidia_driver_install
+  when: nvidia_driver_check.rc != 0 or (nvidia_driver_check.stdout | trim) != nvidia_driver_version
+
+- name: Reboot after driver installation
+  ansible.builtin.reboot:
+    msg: Reboot initiated by Ansible after NVIDIA driver installation
+    reboot_timeout: 1800
+    post_reboot_delay: 20
+  when:
+    - reboot_after_driver_install | bool
+    - nvidia_driver_install is defined and nvidia_driver_install is changed
+
+- name: Query GPU inventory from nvidia-smi
+  ansible.builtin.command: nvidia-smi --query-gpu=index,name,driver_version --format=csv,noheader
+  register: nvidia_gpu_inventory
+  changed_when: false
+
+- name: Assert expected driver version and GPU count
+  ansible.builtin.assert:
+    that:
+      - nvidia_gpu_inventory.stdout_lines | length == expected_gpu_count
+      - nvidia_gpu_inventory.stdout_lines | map('regex_search', expected_gpu_model_pattern) | select('string') | list | length == expected_gpu_count
+      - nvidia_gpu_inventory.stdout_lines | map('regex_search', nvidia_driver_version) | select('string') | list | length == expected_gpu_count
+    fail_msg: >-
+      Unexpected NVIDIA state. Expected {{ expected_gpu_count }} GPUs, model pattern '{{ expected_gpu_model_pattern }}',
+      and driver '{{ nvidia_driver_version }}'. Output: {{ nvidia_gpu_inventory.stdout_lines | to_json }}
+
+- name: Show final NVIDIA inventory
+  ansible.builtin.debug:
+    var: nvidia_gpu_inventory.stdout_lines
