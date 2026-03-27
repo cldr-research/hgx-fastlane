@@ -58,12 +58,24 @@
     export NIX_LD=""
     export NIX_LD_LIBRARY_PATH=""
 
-    # Start with system library dirs for NVIDIA driver libs.
-    for d in /usr/lib64 /usr/local/cuda/lib64 /usr/lib/x86_64-linux-gnu; do
-      if [ -d "''${d}" ]; then
-        LD_LIBRARY_PATH="''${LD_LIBRARY_PATH:+''${LD_LIBRARY_PATH}:}''${d}"
-      fi
+    # Create a staging dir with symlinks to ONLY the NVIDIA driver libs.
+    # We CANNOT add /usr/lib64 directly — the system glibc (RHEL 9 = 2.34)
+    # conflicts with Nix's glibc (~2.40), causing:
+    #   "undefined symbol: __nptl_change_stack_perm, version GLIBC_PRIVATE"
+    _nv_drv="/tmp/nvidia-driver-libs"
+    rm -rf "''${_nv_drv}"
+    mkdir -p "''${_nv_drv}"
+    for f in \
+      /usr/lib64/libcuda.so* \
+      /usr/lib64/libnvidia-ml.so* \
+      /usr/lib64/libnvidia-ptxjitcompiler.so* \
+      /usr/lib64/libnvidia-nvvm.so* \
+      /usr/lib64/libnvidia-opencl.so*
+    do
+      [ -f "''${f}" ] && ln -sf "''${f}" "''${_nv_drv}/"
     done
+    echo "DIAG nvidia_driver_staging=$(ls ''${_nv_drv}/ 2>&1 | head -5)"
+    LD_LIBRARY_PATH="''${_nv_drv}"
 
     # Add pip-installed NVIDIA package lib dirs.
     pyver="$(python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
