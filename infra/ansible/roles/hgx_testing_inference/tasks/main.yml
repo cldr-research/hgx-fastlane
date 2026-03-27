@@ -458,7 +458,7 @@
         fi
         [ -z "${last_log}" ] && last_log="$(tail -n 3 "${up_log}" 2>/dev/null | grep -v '^$' | tail -n1 | cut -c1-120 || true)"
 
-        # Fallback: if du couldn't find HF cache, check for .incomplete files
+        # Fallback: if du could not find HF cache, check for .incomplete files
         if [ "${hf_bytes}" = "0" ] && [ -d "${hf_cache}/blobs" ]; then
           _incomplete="$(find "${hf_cache}/blobs" -name '*.incomplete' 2>/dev/null | wc -l | tr -d '[:space:]')"
           if [ "${_incomplete}" -gt 0 ]; then
