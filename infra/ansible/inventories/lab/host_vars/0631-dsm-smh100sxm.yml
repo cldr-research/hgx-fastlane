@@ -5,12 +5,7 @@ expected_gpu_model_pattern: H100
 testing_inference_enabled: true
 vllm_tensor_parallel_size: 1
 vllm_cuda_visible_devices: "0"
-vllm_nccl_shm_disable: "1"
-vllm_nccl_p2p_disable: "1"
-vllm_nccl_ib_disable: "1"
-vllm_nccl_nvls_disable: "1"
-vllm_nccl_cumem_enable: "0"
-vllm_use_v1: "0"
-vllm_extra_args: "--disable-custom-all-reduce --enforce-eager"
+vllm_nccl_debug: INFO
+vllm_extra_args: "--enforce-eager"
 vllm_package_spec: "vllm==0.6.6.post1"
 vllm_force_reinstall: true
