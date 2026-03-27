@@ -308,6 +308,9 @@
 
     # Remove stale venv so it is recreated with the new devenv environment.
     rm -rf .venv || true
+
+    # Clear probe state files from previous runs.
+    rm -f .vllm-probe.log .vllm-probe-state || true
   args:
     executable: /bin/bash
     chdir: "{{ testing_project_path }}"
@@ -445,17 +448,48 @@
         gpu_mem="$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | paste -sd'/' || echo 'n/a')"
         hf_cache="${HOME}/.cache/huggingface/hub/models--$(echo '{{ vllm_model }}' | sed 's|/|--|g')"
         hf_size="$(du -sh "${hf_cache}" 2>/dev/null | cut -f1 || echo 'n/a')"
+        hf_bytes="$(du -sb "${hf_cache}" 2>/dev/null | cut -f1 || echo 0)"
+        total_gpu_mem="$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | awk '{s+=$1} END {print s+0}')"
+        gpu_procs="$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | wc -l | tr -d '[:space:]')"
         last_log=""
         if [ -f "${out_log}" ]; then
           last_log="$(tail -n 5 "${out_log}" 2>/dev/null | grep -v '^$' | tail -n1 | cut -c1-120)"
         fi
         [ -z "${last_log}" ] && last_log="$(tail -n 3 "${up_log}" 2>/dev/null | grep -v '^$' | tail -n1 | cut -c1-120 || true)"
 
+        # --- stall detection: fail fast if nothing is making progress ---
+        state_file="{{ testing_project_path }}/.vllm-probe-state"
+        prev_hf="$(awk 'NR==1' "${state_file}" 2>/dev/null || echo 0)"
+        prev_gpu="$(awk 'NR==2' "${state_file}" 2>/dev/null || echo 0)"
+        stall_count="$(awk 'NR==3' "${state_file}" 2>/dev/null || echo 0)"
+        if [ "${hf_bytes}" -gt "${prev_hf}" ] || [ "${total_gpu_mem}" -gt "$((prev_gpu + 100))" ]; then
+          stall_count=0
+        else
+          stall_count=$((stall_count + 1))
+        fi
+        printf '%s\n' "${hf_bytes}" "${total_gpu_mem}" "${stall_count}" > "${state_file}"
+
+        # 30 stall probes with no HF download or GPU memory growth = stuck
+        if [ "${stall_count}" -ge 30 ] && [ "${up_age}" -ge 300 ]; then
+          echo "STATUS=fatal reason=stalled_no_progress stall_probes=${stall_count} gpu_procs=${gpu_procs} total_gpu_MiB=${total_gpu_mem} hf=${hf_size} age=${up_age}s"
+          echo "--- GPU state ---"
+          nvidia-smi --query-gpu=index,memory.used,memory.total --format=csv,noheader 2>/dev/null || true
+          echo "--- GPU compute processes ---"
+          nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader 2>/dev/null || echo "(none)"
+          echo "--- dmesg OOM check ---"
+          dmesg -T 2>/dev/null | grep -iE 'oom|out of memory|killed process' | tail -5 || echo "(no OOM or dmesg not accessible)"
+          echo "--- vllm.stdout.log tail ---"
+          tail -n 60 "${out_log}" 2>/dev/null || true
+          echo "--- vllm.stderr.log tail ---"
+          tail -n 60 "${err_log}" 2>/dev/null || true
+          exit 0
+        fi
+
         # Write to a tailable progress log so operators can: tail -f .vllm-probe.log
-        probe_line="$(date '+%H:%M:%S') http=${http_code} procs=${vllm_proc_count} defunct=${defunct_count} gpu_MiB=[${gpu_mem}] hf=${hf_size} age=${up_age}s | ${last_log}"
+        probe_line="$(date '+%H:%M:%S') http=${http_code} procs=${vllm_proc_count} defunct=${defunct_count} gpu_procs=${gpu_procs} gpu_MiB=[${gpu_mem}] hf=${hf_size} stall=${stall_count} age=${up_age}s | ${last_log}"
         echo "${probe_line}" >> "{{ testing_project_path }}/.vllm-probe.log"
 
-        echo "STATUS=waiting http=${http_code} procs=${vllm_proc_count} defunct=${defunct_count} gpu_mem_MiB=[${gpu_mem}] hf_download=${hf_size} age=${up_age}s"
+        echo "STATUS=waiting http=${http_code} procs=${vllm_proc_count} gpu_procs=${gpu_procs} defunct=${defunct_count} gpu_MiB=[${gpu_mem}] hf=${hf_size} stall=${stall_count} age=${up_age}s"
         echo "  last: ${last_log}"
       args:
         executable: /bin/bash
