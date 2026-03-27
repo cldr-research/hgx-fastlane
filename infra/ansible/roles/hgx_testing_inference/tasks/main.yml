@@ -446,7 +446,8 @@
 
         # Live progress: GPU memory, HF download size, last log line
         gpu_mem="$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | paste -sd'/' || echo 'n/a')"
-        hf_cache="${HOME}/.cache/huggingface/hub/models--$(echo '{{ vllm_model }}' | sed 's|/|--|g')"
+        _owner_home="$(getent passwd '{{ testing_project_owner }}' | cut -d: -f6)"
+        hf_cache="${_owner_home}/.cache/huggingface/hub/models--$(echo '{{ vllm_model }}' | sed 's|/|--|g')"
         hf_size="$(du -sh "${hf_cache}" 2>/dev/null | cut -f1 || echo 'n/a')"
         hf_bytes="$(du -sb "${hf_cache}" 2>/dev/null | cut -f1 || echo 0)"
         total_gpu_mem="$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | awk '{s+=$1} END {print s+0}')"
@@ -457,12 +458,25 @@
         fi
         [ -z "${last_log}" ] && last_log="$(tail -n 3 "${up_log}" 2>/dev/null | grep -v '^$' | tail -n1 | cut -c1-120 || true)"
 
+        # Fallback: if du couldn't find HF cache, check for .incomplete files
+        if [ "${hf_bytes}" = "0" ] && [ -d "${hf_cache}/blobs" ]; then
+          _incomplete="$(find "${hf_cache}/blobs" -name '*.incomplete' 2>/dev/null | wc -l | tr -d '[:space:]')"
+          if [ "${_incomplete}" -gt 0 ]; then
+            hf_bytes=1
+            hf_size="${_incomplete}-shards-downloading"
+          fi
+        fi
+
         # --- stall detection: fail fast if nothing is making progress ---
         state_file="{{ testing_project_path }}/.vllm-probe-state"
         prev_hf="$(awk 'NR==1' "${state_file}" 2>/dev/null || echo 0)"
         prev_gpu="$(awk 'NR==2' "${state_file}" 2>/dev/null || echo 0)"
         stall_count="$(awk 'NR==3' "${state_file}" 2>/dev/null || echo 0)"
+        # Progress = HF cache growing OR GPU memory growing OR all workers alive with memory
         if [ "${hf_bytes}" -gt "${prev_hf}" ] || [ "${total_gpu_mem}" -gt "$((prev_gpu + 100))" ]; then
+          stall_count=0
+        elif [ "${gpu_procs}" -ge {{ vllm_tensor_parallel_size }} ] && [ "${total_gpu_mem}" -gt 1000 ]; then
+          # All expected workers alive with GPU memory — likely downloading or initializing
           stall_count=0
         else
           stall_count=$((stall_count + 1))
