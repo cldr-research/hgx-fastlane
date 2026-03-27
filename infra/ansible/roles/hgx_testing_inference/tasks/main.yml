@@ -402,7 +402,9 @@
           exit 0
         fi
 
+        # ---------- live-progress diagnostics ----------
         vllm_proc_count="$(pgrep -af 'vllm.entrypoints.openai.api_server' | wc -l | tr -d '[:space:]')"
+        defunct_count="$(ps -eo stat,args 2>/dev/null | awk '$1 ~ /^Z/' | grep -ciE 'vllm|python|engine' || echo 0)"
         up_age="0"
         if [ -f "{{ testing_project_path }}/.devenv-up.pid" ]; then
           up_pid="$(cat "{{ testing_project_path }}/.devenv-up.pid" 2>/dev/null || true)"
@@ -411,8 +413,27 @@
           fi
         fi
 
+        # Defunct engine processes = fatal: EngineCore died during model load
+        if [ "${defunct_count}" -gt 0 ]; then
+          echo "STATUS=fatal reason=defunct_engine_processes defunct=${defunct_count}"
+          echo "--- zombie processes ---"
+          ps -eo pid,stat,etimes,args 2>/dev/null | awk '$2 ~ /^Z/' | head -10 || true
+          echo "--- GPU memory at failure ---"
+          nvidia-smi --query-gpu=index,memory.used,memory.total --format=csv,noheader 2>/dev/null || true
+          echo "--- dmesg OOM check ---"
+          dmesg -T 2>/dev/null | grep -iE 'oom|out of memory|killed process' | tail -5 || echo "(no OOM or dmesg not accessible)"
+          echo "--- vllm.stdout.log tail ---"
+          tail -n 60 "${out_log}" 2>/dev/null || true
+          echo "--- vllm.stderr.log tail ---"
+          tail -n 60 "${err_log}" 2>/dev/null || true
+          exit 0
+        fi
+
+        # No vLLM process after grace period
         if [ "${http_code}" != "200" ] && [ "${vllm_proc_count}" = "0" ] && [ "${up_age}" -ge {{ vllm_startup_no_process_grace_seconds }} ]; then
           echo "STATUS=fatal reason=vllm_process_absent_after_grace up_age=${up_age}s"
+          echo "--- dmesg OOM check ---"
+          dmesg -T 2>/dev/null | grep -iE 'oom|out of memory|killed process' | tail -5 || echo "(no OOM or dmesg not accessible)"
           if [ -f "${up_log}" ]; then
             echo "--- .devenv-up.log tail ---"
             tail -n 120 "${up_log}" || true
@@ -420,7 +441,15 @@
           exit 0
         fi
 
-        echo "STATUS=waiting http_code=${http_code} runtime_dir=${runtime_dir:-none} vllm_proc_count=${vllm_proc_count} up_age=${up_age}s"
+        # Live progress: GPU memory shows model loading, last log shows phase
+        gpu_mem="$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | paste -sd'/' || echo 'n/a')"
+        last_log=""
+        if [ -f "${out_log}" ]; then
+          last_log="$(tail -n 5 "${out_log}" 2>/dev/null | grep -v '^$' | tail -n1 | cut -c1-120)"
+        fi
+        [ -z "${last_log}" ] && last_log="$(tail -n 3 "${up_log}" 2>/dev/null | grep -v '^$' | tail -n1 | cut -c1-120 || true)"
+        echo "STATUS=waiting http=${http_code} procs=${vllm_proc_count} defunct=${defunct_count} gpu_mem_MiB=[${gpu_mem}] age=${up_age}s"
+        echo "  last: ${last_log}"
       args:
         executable: /bin/bash
       register: vllm_startup_probe
