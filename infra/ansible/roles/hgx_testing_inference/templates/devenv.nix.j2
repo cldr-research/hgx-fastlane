@@ -64,6 +64,15 @@
         LD_LIBRARY_PATH="''${LD_LIBRARY_PATH}:''${d}"
       fi
     done
+    # Append system library dirs so the Nix dynamic linker can resolve
+    # transitive NVIDIA driver deps (libnvidia-ptxjitcompiler, etc.)
+    # that are not covered by LD_PRELOAD.  Placed last so Nix/pip libs
+    # take priority and the Nix glibc (resolved via DT_RPATH) is unaffected.
+    for d in /usr/lib64 /lib64; do
+      if [ -d "''${d}" ]; then
+        LD_LIBRARY_PATH="''${LD_LIBRARY_PATH}:''${d}"
+      fi
+    done
     export LD_LIBRARY_PATH
     export LD_PRELOAD="{{ vllm_cuda_ld_preload | default('/lib64/libnvidia-ml.so.1:/lib64/libcuda.so.1') }}''${LD_PRELOAD:+:$LD_PRELOAD}"
     echo "vllm runtime LD_LIBRARY_PATH=''${LD_LIBRARY_PATH}"
@@ -77,6 +86,21 @@
     uv pip uninstall -y vllm || true
     {% endif %}
     uv pip install '{{ vllm_package_spec }}'
+
+    # CUDA pre-flight: fail fast with a clear message if the runtime
+    # environment cannot reach the GPU (library path issues, driver
+    # mismatch, device not visible, etc.).
+    python -c "
+import torch, os
+cv = os.environ.get('CUDA_VISIBLE_DEVICES', 'unset')
+avail = torch.cuda.is_available()
+count = torch.cuda.device_count() if avail else 0
+print(f'CUDA_PREFLIGHT avail={avail} devices={count} CUDA_VISIBLE_DEVICES={cv}')
+if not avail:
+    raise SystemExit('CUDA pre-flight FAILED: torch.cuda.is_available() returned False')
+for i in range(count):
+    print(f'CUDA_PREFLIGHT gpu{i}={torch.cuda.get_device_name(i)}')
+"
 
     exec python -m vllm.entrypoints.openai.api_server \
       --model '{{ vllm_model }}' \

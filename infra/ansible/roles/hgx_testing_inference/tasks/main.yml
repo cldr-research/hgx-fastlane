@@ -366,6 +366,8 @@
           echo "STATUS=fatal reason=stdout_error_signature"
           echo "--- vllm.stdout.log tail ---"
           tail -n 120 "${out_log}" || true
+          echo "--- vllm.stderr.log tail ---"
+          tail -n 80 "${err_log}" 2>/dev/null || true
           exit 0
         fi
 
