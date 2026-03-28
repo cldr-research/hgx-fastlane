@@ -6,6 +6,22 @@
   become: true
 
   pre_tasks:
+    - name: Verify git submodules are initialized
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../../../ext/mistral-vibe/pyproject.toml"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      register: vibe_submodule
+
+    - name: Fail early if submodules are not initialized
+      ansible.builtin.fail:
+        msg: >-
+          Git submodule ext/mistral-vibe is not initialized.
+          Run: git submodule update --init
+      when: not vibe_submodule.stat.exists
+      run_once: true
+
     - name: Skip hosts not enabled for inference testing
       ansible.builtin.meta: end_host
       when: not (testing_inference_enabled | default(false) | bool)
