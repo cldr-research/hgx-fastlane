@@ -96,7 +96,7 @@
   '';
 
   scripts.vibe-chat.exec = ''
-    exec "${DEVENV_ROOT}/scripts/vibe.sh" "$@"
+    exec "''${DEVENV_ROOT}/scripts/vibe.sh" "$@"
   '';
 
   # https://devenv.sh/basics/
