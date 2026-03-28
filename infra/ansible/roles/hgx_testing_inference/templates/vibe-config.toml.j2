@@ -1,0 +1,19 @@
+# mistral-vibe config for on-host testing of vLLM endpoint
+# Run `vibe` from {{ testing_project_path }} to chat with the model.
+
+active_model = "glm"
+
+[[providers]]
+name = "hgx-vllm"
+api_base = "https://127.0.0.1:{{ haproxy_bind_port }}/v1"
+api_key_env_var = "VLLM_API_KEY"
+api_style = "openai"
+backend = "GENERIC"
+
+[[models]]
+name = "{{ vllm_model }}"
+provider = "hgx-vllm"
+alias = "glm"
+temperature = 0.2
+input_price = 0.0
+output_price = 0.0

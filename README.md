@@ -24,15 +24,15 @@ ANSIBLE_CONFIG=infra/ansible/ansible.cfg ansible-playbook \
 Interactive TUI for testing the deployed model, powered by [mistral-vibe](https://github.com/mistralai/mistral-vibe):
 
 ```bash
-# From devenv shell (auto-installs vibe on first run)
-vibe-chat
+# From your Mac (SSH tunnel, no DNS needed)
+vibe-chat --tunnel
+
+# On the HGX box itself (deployed by Ansible)
+ssh bootstrap@ecs-sxm-0631
+cd ~/local/src/testing && vibe
 
 # Target a different host
-vibe-chat --host ecs-sxm-0633.ecs.mc.comops.rocks
-
-# Without devenv
-uv tool install mistral-vibe
-scripts/vibe.sh
+vibe-chat --tunnel --host ecs-sxm-0633.ecs.mc.comops.rocks
 ```
 
 ## Monitor (on remote host)

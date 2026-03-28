@@ -682,3 +682,36 @@
           content: "Reply with exactly the word: healthy"
       max_tokens: 8
       temperature: 0
+
+# ── mistral-vibe on-host TUI ───────────────────────────────────────────────
+- name: Deploy vibe config for on-host model testing
+  ansible.builtin.template:
+    src: vibe-config.toml.j2
+    dest: "{{ testing_project_path }}/.vibe/config.toml"
+    owner: "{{ testing_project_owner }}"
+    group: "{{ testing_project_group }}"
+    mode: "0644"
+
+- name: Install mistral-vibe TUI for on-host testing
+  ansible.builtin.shell: |
+    set -euo pipefail
+    export PATH="/nix/var/nix/profiles/default/bin:${PATH}"
+    . {{ nix_profile_path }}
+    if ! command -v vibe &>/dev/null; then
+      uv tool install mistral-vibe
+    fi
+  args:
+    executable: /bin/bash
+  become: true
+  become_user: "{{ testing_project_owner }}"
+  changed_when: false
+
+- name: Deploy vibe environment file
+  ansible.builtin.copy:
+    dest: "{{ testing_project_path }}/.vibe/.env"
+    owner: "{{ testing_project_owner }}"
+    group: "{{ testing_project_group }}"
+    mode: "0600"
+    content: |
+      VLLM_API_KEY=sk-no-auth-required
+      PYTHONHTTPSVERIFY=0
