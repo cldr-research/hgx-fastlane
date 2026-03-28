@@ -695,9 +695,17 @@
       VLLM_API_KEY=sk-no-auth-required
       PYTHONHTTPSVERIFY=0
 
+- name: Ensure remote ext directory exists
+  ansible.builtin.file:
+    path: "{{ testing_project_path }}/ext/mistral-vibe"
+    state: directory
+    owner: "{{ testing_project_owner }}"
+    group: "{{ testing_project_group }}"
+    mode: "0755"
+
 - name: Sync mistral-vibe fork to remote host
   ansible.builtin.synchronize:
-    src: "{{ playbook_dir }}/../../ext/mistral-vibe/"
+    src: "{{ playbook_dir }}/../../../ext/mistral-vibe/"
     dest: "{{ testing_project_path }}/ext/mistral-vibe/"
     delete: true
     recursive: true
