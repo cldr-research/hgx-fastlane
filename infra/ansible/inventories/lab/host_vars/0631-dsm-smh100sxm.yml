@@ -6,4 +6,5 @@ testing_inference_enabled: true
 vllm_nccl_debug: TRACE
 vllm_nccl_nvls_disable: "1"
 vllm_nccl_cumem_enable: "0"
-vllm_extra_args: "--quantization fp8"
+vllm_gpu_memory_utilization: 0.80
+vllm_extra_args: "--quantization fp8 --max-num-seqs 256"
