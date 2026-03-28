@@ -636,6 +636,7 @@
     status_code: 200
     validate_certs: false
   delegate_to: localhost
+  become: false
   run_once: true
   when: validate_from_controller | bool
 
