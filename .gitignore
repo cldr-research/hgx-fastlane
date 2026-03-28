@@ -14,3 +14,11 @@ devenv.local.yaml
 infra/ansible/.vault_pass.txt
 infra/ansible/inventories/lab/group_vars/vault.yml
 infra/ansible/inventories/lab/group_vars/all/vault.yml
+
+# vibe -- ephemeral files (config.toml is tracked)
+.vibe/hgx-ca.pem
+.vibe/.env
+.vibe-override/
+
+# scratch files
+full-logs.txt

@@ -95,10 +95,20 @@
     echo hello from $GREET
   '';
 
+  scripts.vibe-chat.exec = ''
+    exec "${DEVENV_ROOT}/scripts/vibe.sh" "$@"
+  '';
+
   # https://devenv.sh/basics/
   enterShell = ''
     hello         # Run scripts directly
     git --version # Use packages
+
+    # Install mistral-vibe TUI if not already available
+    if ! command -v vibe &>/dev/null; then
+      echo "Installing mistral-vibe..."
+      uv tool install mistral-vibe 2>/dev/null || true
+    fi
   '';
 
   # https://devenv.sh/tasks/

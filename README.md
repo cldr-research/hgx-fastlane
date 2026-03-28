@@ -19,6 +19,22 @@ ANSIBLE_CONFIG=infra/ansible/ansible.cfg ansible-playbook \
   -l 0631-dsm-smh100sxm
 ```
 
+## Chat
+
+Interactive TUI for testing the deployed model, powered by [mistral-vibe](https://github.com/mistralai/mistral-vibe):
+
+```bash
+# From devenv shell (auto-installs vibe on first run)
+vibe-chat
+
+# Target a different host
+vibe-chat --host ecs-sxm-0633.ecs.mc.comops.rocks
+
+# Without devenv
+uv tool install mistral-vibe
+scripts/vibe.sh
+```
+
 ## Monitor (on remote host)
 
 ```bash

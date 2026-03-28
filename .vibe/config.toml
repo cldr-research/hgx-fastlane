@@ -1,0 +1,19 @@
+# hgx-fastlane: mistral-vibe preconfigured for GLM-4.7 on HGX infrastructure
+# Override host: VLLM_HOST=other-fqdn vibe-chat
+
+active_model = "glm"
+
+[[providers]]
+name = "hgx-vllm"
+api_base = "https://ecs-sxm-0631.ecs.mc.comops.rocks:443/v1"
+api_key_env_var = "VLLM_API_KEY"
+api_style = "openai"
+backend = "GENERIC"
+
+[[models]]
+name = "zai-org/GLM-4.7"
+provider = "hgx-vllm"
+alias = "glm"
+temperature = 0.2
+input_price = 0.0
+output_price = 0.0
