@@ -684,6 +684,14 @@
       temperature: 0
 
 # ── mistral-vibe on-host TUI ───────────────────────────────────────────────
+- name: Ensure vibe config directory exists
+  ansible.builtin.file:
+    path: "{{ testing_project_path }}/.vibe"
+    state: directory
+    owner: "{{ testing_project_owner }}"
+    group: "{{ testing_project_group }}"
+    mode: "0755"
+
 - name: Deploy vibe config for on-host model testing
   ansible.builtin.template:
     src: vibe-config.toml.j2
