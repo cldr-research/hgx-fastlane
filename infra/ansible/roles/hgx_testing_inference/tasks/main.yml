@@ -716,39 +716,15 @@
   become_user: "{{ testing_project_owner }}"
   changed_when: true
 
-- name: Smoke test GLM endpoint via mistral-vibe httpx
+- name: Smoke test GLM endpoint via vibe
   ansible.builtin.shell: |
     set -euo pipefail
-    export PATH="/nix/var/nix/profiles/default/bin:${PATH}"
+    export PATH="${HOME}/.local/bin:/nix/var/nix/profiles/default/bin:${PATH}"
     . {{ nix_profile_path }}
-
-    # Use the Python from the mistral-vibe uv tool environment,
-    # which has httpx available as a transitive dependency.
-    vibe_python="$(find ~/.local/share/uv/tools/mistral-vibe -name 'python3' -path '*/bin/*' -print -quit)"
-    if [ -z "${vibe_python}" ]; then
-      echo "FATAL: cannot find python in mistral-vibe tool environment" >&2
-      exit 1
-    fi
-
-    "${vibe_python}" << 'PYEOF'
-    import httpx, json, sys
-
-    resp = httpx.post(
-        "https://127.0.0.1:{{ haproxy_bind_port }}/v1/chat/completions",
-        json={
-            "model": "{{ vllm_model }}",
-            "messages": [{"role": "user", "content": "Reply with exactly the word: healthy"}],
-            "max_tokens": 8,
-            "temperature": 0,
-        },
-        verify=False,
-        timeout=120.0,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    content = data["choices"][0]["message"]["content"].strip()
-    print(f"GLM smoke test response: {content}")
-    PYEOF
+    export VLLM_API_KEY=sk-no-auth-required
+    export PYTHONHTTPSVERIFY=0
+    cd {{ testing_project_path }}
+    vibe -p "Reply with exactly the word: healthy" --max-turns 1 --output text
   args:
     executable: /bin/bash
   become: true
