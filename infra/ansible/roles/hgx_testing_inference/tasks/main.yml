@@ -293,10 +293,16 @@
     set -euo pipefail
     uid="$(id -u)"
 
-    # Kill stale vLLM python workers without matching this shell process.
+    # Kill ALL vLLM-related processes: the API server, engine core, and TP workers.
+    # Zombies (state Z) cannot be killed directly -- we must kill their parent first,
+    # so we kill live processes before checking for remaining zombies.
+    # Match broadly: python vllm entrypoints, and any VLLM:: prefixed worker threads.
     while read -r pid; do
-      kill "$pid" || true
-    done < <(ps -eo pid,comm,args | awk '$2 == "python" && $0 ~ /vllm.entrypoints.openai.api_server/ {print $1}')
+      kill -9 "$pid" 2>/dev/null || true
+    done < <(ps -eo pid,stat,comm,args --no-headers | grep -v "^[[:space:]]*$$[[:space:]]" | grep -E 'vllm|VLLM' | awk '{print $1}')
+    # Brief wait for zombies to be reaped after parents die.
+    sleep 2
+    # Any remaining zombies will be orphaned to init and reaped automatically.
 
     # Remove old runtime dirs so next `devenv up` starts from a clean runtime state.
     rm -rf /run/user/${uid}/devenv-* || true
@@ -407,13 +413,23 @@
 
         # ---------- live-progress diagnostics ----------
         vllm_proc_count="$(pgrep -af 'vllm.entrypoints.openai.api_server' | wc -l | tr -d '[:space:]')"
-        defunct_count="$(ps -eo stat,args 2>/dev/null | awk '$1 ~ /^Z/' | grep -ciE 'vllm|python|engine' || echo 0)"
         up_age="0"
         if [ -f "{{ testing_project_path }}/.devenv-up.pid" ]; then
           up_pid="$(cat "{{ testing_project_path }}/.devenv-up.pid" 2>/dev/null || true)"
           if [ -n "${up_pid}" ] && ps -p "${up_pid}" -o pid= >/dev/null 2>&1; then
             up_age="$(ps -p "${up_pid}" -o etimes= | tr -d '[:space:]' || echo 0)"
           fi
+        fi
+
+        # Only count zombies younger than devenv-up; older ones are stale from a previous run.
+        defunct_count=0
+        if [ "${up_age}" -gt 0 ]; then
+          while IFS= read -r _zline; do
+            _zt="$(echo "${_zline}" | awk '{print $3}')"
+            if [ "${_zt}" -le "${up_age}" ] 2>/dev/null; then
+              defunct_count=$((defunct_count + 1))
+            fi
+          done < <(ps -eo pid,stat,etimes,args --no-headers 2>/dev/null | awk '$2 ~ /^Z/' | grep -iE 'vllm|python|engine' || true)
         fi
 
         # Defunct engine processes = fatal: EngineCore died during model load
@@ -549,12 +565,13 @@
       become_user: "{{ testing_project_owner }}"
       changed_when: true
 
-    - name: Kill lingering vLLM python workers after startup failure
+    - name: Kill lingering vLLM processes after startup failure
       ansible.builtin.shell: |
         set -euo pipefail
         while read -r pid; do
-          kill "${pid}" || true
-        done < <(ps -eo pid,comm,args | awk '$2 == "python" && $0 ~ /vllm.entrypoints.openai.api_server/ {print $1}')
+          kill -9 "${pid}" 2>/dev/null || true
+        done < <(ps -eo pid,stat,comm,args --no-headers | grep -v "^[[:space:]]*$$[[:space:]]" | grep -E 'vllm|VLLM' | awk '{print $1}')
+        sleep 2
       args:
         executable: /bin/bash
       become: true
