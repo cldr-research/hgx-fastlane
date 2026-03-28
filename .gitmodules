@@ -1,0 +1,6 @@
+[submodule "ext/cdpcli"]
+	path = ext/cdpcli
+	url = git@github.com:rch/cldr-cdpcli.git
+[submodule "ext/mistral-vibe"]
+	path = ext/mistral-vibe
+	url = git@github.com:rch/oss-mistral-vibe.git
