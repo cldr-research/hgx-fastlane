@@ -700,19 +700,26 @@
     group: "{{ testing_project_group }}"
     mode: "0644"
 
-- name: Install mistral-vibe TUI for on-host testing
+- name: Sync mistral-vibe fork to remote host
+  ansible.builtin.synchronize:
+    src: "{{ playbook_dir }}/../../ext/mistral-vibe/"
+    dest: "{{ testing_project_path }}/ext/mistral-vibe/"
+    delete: true
+    recursive: true
+  become: true
+  become_user: "{{ testing_project_owner }}"
+
+- name: Install mistral-vibe from local fork
   ansible.builtin.shell: |
     set -euo pipefail
     export PATH="/nix/var/nix/profiles/default/bin:${PATH}"
     . {{ nix_profile_path }}
-    if ! command -v vibe &>/dev/null; then
-      uv tool install mistral-vibe
-    fi
+    uv tool install --force --editable {{ testing_project_path }}/ext/mistral-vibe
   args:
     executable: /bin/bash
   become: true
   become_user: "{{ testing_project_owner }}"
-  changed_when: false
+  changed_when: true
 
 - name: Deploy vibe environment file
   ansible.builtin.copy:

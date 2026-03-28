@@ -104,10 +104,10 @@
     hello         # Run scripts directly
     git --version # Use packages
 
-    # Install mistral-vibe TUI if not already available
+    # Install mistral-vibe from local fork (ext/mistral-vibe)
     if ! command -v vibe &>/dev/null; then
-      echo "Installing mistral-vibe..."
-      uv tool install mistral-vibe 2>/dev/null || true
+      echo "Installing mistral-vibe from ext/mistral-vibe..."
+      uv tool install --editable "''${DEVENV_ROOT}/ext/mistral-vibe" 2>/dev/null || true
     fi
   '';
 
