@@ -656,6 +656,17 @@
   become: false
   run_once: true
   when: validate_from_controller | bool
+  register: controller_validation
+  ignore_errors: true
+
+- name: Report controller validation result
+  ansible.builtin.debug:
+    msg: >-
+      Controller-side validation {{ 'PASSED' if controller_validation is not failed else
+      'FAILED (non-fatal): ' ~ controller_validation.msg | default('unknown error') ~
+      ' -- ensure ' ~ haproxy_tls_common_name ~ ' resolves from this machine' }}
+  run_once: true
+  when: validate_from_controller | bool
 
 - name: Smoke test OpenAI chat completions through haproxy
   ansible.builtin.uri:
